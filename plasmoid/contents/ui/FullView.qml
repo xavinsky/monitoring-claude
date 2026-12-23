@@ -52,17 +52,6 @@ ColumnLayout {
         }
     }
 
-    Repeater {
-        model: root.offers
-        Text {
-            required property var modelData
-            text: Core.offerText(modelData, root.now)
-            textFormat: Text.PlainText
-            color: root.colors["--offer"] || "purple"
-            font.pixelSize: root.fontSize
-        }
-    }
-
     RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true

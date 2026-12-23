@@ -46,6 +46,9 @@
     }
   }
   * { box-sizing: border-box; }
+  /* Aucune barre de defilement visible : la page reste defilable a la molette
+     quand la fenetre est trop petite pour les graphes. */
+  html { scrollbar-width: none; }
   body {
     margin: 0;
     background: var(--bg);
@@ -124,7 +127,7 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 10px;
-    overflow-x: auto;
+    overflow: hidden;
     position: relative;
   }
   canvas { width: 100%; height: 340px; display: block; }
@@ -142,19 +145,25 @@
   .legend .l-fable::before { background: var(--fable); }
   .legend .l-alert::before { background: var(--alert-zone); border: 1px solid var(--pacing-line); border-radius: 3px; }
   .legend .l-standard::before { background: var(--standard-zone); border: 1px solid var(--pacing-line); border-radius: 3px; }
-  .offers { color: var(--offer); font-size: 1.1rem; margin-bottom: 10px; }
-  .offers:empty { display: none; }
   .tooltip {
     position: absolute;
+    top: 20px;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
     padding: 8px 12px;
     font-size: 22px;
+    white-space: nowrap;
     pointer-events: none;
     display: none;
     box-shadow: 0 2px 8px rgba(0,0,0,0.15);
     z-index: 2;
+  }
+  .tooltip.offer {
+    color: var(--offer);
+    white-space: normal;
+    width: max-content;
+    max-width: min(560px, 90%);
   }
   .stale-warning { color: var(--stale-text); font-weight: 700; }
   .legend .l-now::before {
@@ -174,8 +183,6 @@
       <button id="compact-toggle" class="toggle-btn" type="button">Compact</button>
     </div>
   </div>
-
-  <div class="offers" id="offers"></div>
 
   <div class="charts-row">
   <div class="chart-section" id="section-session">
@@ -408,37 +415,45 @@ function renderChart(canvasId, tooltipId, points, opts) {
   const col = (name) => style.getPropertyValue(name).trim();
   // Tailles de police du canvas, choisies pour rester lisibles quelle que
   // soit la largeur d'ecran (les marges du graphe en dependent).
-  const { x, visible } = drawChart(ctx, cssWidth, cssHeight, points, opts, {
+  const { x, visible, marks } = drawChart(ctx, cssWidth, cssHeight, points, opts, {
     col, compact, now: Date.now(), offers: OFFERS, fontAxis: 20, fontDayLabel: 20, fontEmpty: 42,
   });
 
-  // Hover tooltip
+  // Survol : texte d'une offre sur son icone (i), sinon mesure la plus proche.
   const tooltip = document.getElementById(tooltipId);
-  if (visible.length) {
-    canvas.onmousemove = (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      let nearest = visible[0], nearestDist = Infinity;
-      visible.forEach(p => {
-        const d = Math.abs(x(p.ts.getTime()) - mx);
-        if (d < nearestDist) { nearestDist = d; nearest = p; }
-      });
-      tooltip.style.display = 'block';
-      tooltip.style.left = (mx + 20) + 'px';
-      tooltip.style.top = '20px';
-      const timeStr = nearest.ts.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-      const label = opts.tooltipShowDate
-        ? `${nearest.ts.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} (${timeStr})`
-        : timeStr;
-      const secondary = (secondaryKey && !isNaN(nearest[secondaryKey]))
-        ? ` - Fable ${nearest[secondaryKey].toFixed(0)}%`
-        : '';
-      tooltip.textContent = `${label} ${nearest[valueKey].toFixed(0)}%${secondary}`;
-    };
-    canvas.onmouseleave = () => { tooltip.style.display = 'none'; };
-  } else {
-    canvas.onmousemove = null;
-  }
+  const showTooltip = (mx, text, isOffer) => {
+    tooltip.classList.toggle('offer', isOffer);
+    tooltip.style.left = '0px';
+    tooltip.style.display = 'block';
+    tooltip.textContent = text;
+    // A droite du curseur, ou a gauche si elle depasserait du cadre (ce qui
+    // y ferait apparaitre une barre de defilement).
+    const right = mx + 20;
+    const left = right + tooltip.offsetWidth > wrap.clientWidth ? mx - 20 - tooltip.offsetWidth : right;
+    tooltip.style.left = Math.max(0, left) + 'px';
+  };
+  canvas.onmousemove = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const offer = offerAt(marks, mx, e.clientY - rect.top);
+    canvas.style.cursor = offer ? 'help' : '';
+    if (offer) { showTooltip(mx, offerText(offer, Date.now()), true); return; }
+    if (!visible.length) { tooltip.style.display = 'none'; return; }
+    let nearest = visible[0], nearestDist = Infinity;
+    visible.forEach(p => {
+      const d = Math.abs(x(p.ts.getTime()) - mx);
+      if (d < nearestDist) { nearestDist = d; nearest = p; }
+    });
+    const timeStr = nearest.ts.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const label = opts.tooltipShowDate
+      ? `${nearest.ts.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} (${timeStr})`
+      : timeStr;
+    const secondary = (secondaryKey && !isNaN(nearest[secondaryKey]))
+      ? ` - Fable ${nearest[secondaryKey].toFixed(0)}%`
+      : '';
+    showTooltip(mx, `${label} ${nearest[valueKey].toFixed(0)}%${secondary}`, false);
+  };
+  canvas.onmouseleave = () => { tooltip.style.display = 'none'; };
 }
 
 function renderAll(points) {
@@ -468,7 +483,6 @@ document.querySelector('.legend .l-fable').hidden = !POINTS.some(p => !isNaN(p.f
 // Graphe 5h masque quand le plan courant n'a pas de limite 5h.
 const LAST_POINT = POINTS[POINTS.length - 1];
 document.getElementById('section-session').hidden = !!LAST_POINT && isNaN(LAST_POINT.session);
-document.getElementById('offers').innerHTML = OFFERS.map(o => `<div>${escapeHtml(offerText(o, Date.now()))}</div>`).join('');
 renderStats(POINTS);
 renderAll(POINTS);
 

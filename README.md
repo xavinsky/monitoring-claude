@@ -96,8 +96,9 @@ suite. Les taches urgentes ne sont jamais bloquees.
 
 Les promos et remises a zero offertes par Anthropic ne sont exposees par
 aucune API. La liste des offres connues est publiee dans
-[offres.csv](offres.csv) et telechargee une fois par jour. On peut y ajouter
-les siennes :
+[offres.csv](offres.csv) et telechargee une fois par jour. Sur les graphes du
+dashboard et du widget, chaque offre est marquee d'une icone (i) dont le survol
+affiche le texte. On peut ajouter les siennes :
 
 ```bash
 claude_offre.py ajouter reset "Reset offert" --fin "2027-02-01 09:00"

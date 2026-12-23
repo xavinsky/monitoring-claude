@@ -61,6 +61,12 @@ function offerText(o, now) {
   return `${o.label} (${o.type === 'reset' ? 'avant' : "jusqu'au"} ${when(o.end)})`;
 }
 
+// Offre dont l'icone (i) est sous le curseur, ou null.
+function offerAt(marks, mx, my) {
+  const hit = marks.find(m => Math.hypot(mx - m.cx, my - m.cy) <= m.r + 4);
+  return hit ? hit.offer : null;
+}
+
 // Palier d'abonnement (colonne rate_limit_tier du CSV). Les % renvoyes par
 // l'API sont relatifs au quota du plan : un 60% en Pro et un 60% en Max
 // ne representent pas la meme consommation absolue. Les lignes anterieures
@@ -427,7 +433,8 @@ function drawChart(ctx, cssWidth, cssHeight, points, opts, env) {
   }
 
   // Offres : bandeau en haut du graphe sur la duree d'une promo, trait a
-  // l'echeance d'un reset offert.
+  // l'echeance d'un reset offert. Leur texte n'apparait qu'au survol de
+  // l'icone (i) dessinee en fin de fonction.
   (env.offers || []).forEach(o => {
     ctx.fillStyle = col('--offer');
     if (o.type === 'promo') {
@@ -577,7 +584,29 @@ function drawChart(ctx, cssWidth, cssHeight, points, opts, env) {
   drawAlertExit(valueKey, resetKey, '');
   if (secondaryKey) drawAlertExit(secondaryKey, secondaryResetKey, secondaryLabel + ' ');
 
-  return { x: x, visible: visible };
+  // Une icone (i) par offre, au debut de son bandeau ou sur son trait,
+  // ramenee au bord du graphe quand la marque est hors de la fenetre.
+  // Dessinee en dernier pour rester lisible par-dessus les courbes.
+  const r = Math.max(7, Math.round(fontAxis * 0.5));
+  const marks = [];
+  (env.offers || []).forEach(o => {
+    const at = x(o.type === 'promo' ? o.start : o.end) + (o.type === 'promo' ? r + 2 : 0);
+    const cx = Math.max(padL + r + 2, Math.min(padL + plotW - r, at));
+    let cy = padT + 8 + r;
+    while (marks.some(m => Math.abs(m.cx - cx) < 2 * r && Math.abs(m.cy - cy) < 2 * r)) cy += 2 * r + 3;
+    marks.push({ cx: cx, cy: cy, r: r, offer: o });
+  });
+  marks.forEach(m => {
+    ctx.fillStyle = col('--offer');
+    ctx.beginPath();
+    ctx.arc(m.cx, m.cy, m.r, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = col('--panel');
+    ctx.fillRect(m.cx - m.r * 0.14, m.cy - m.r * 0.6, m.r * 0.28, m.r * 0.28);
+    ctx.fillRect(m.cx - m.r * 0.14, m.cy - m.r * 0.16, m.r * 0.28, m.r * 0.76);
+  });
+
+  return { x: x, visible: visible, marks: marks };
 }
 
 // Mini-graphe d'un quota pour la barre du widget : la periode en cours

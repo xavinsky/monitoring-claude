@@ -2,7 +2,8 @@ import QtQuick
 import "../code/quota-core.js" as Core
 
 // Graphe complet d'un quota en vue compacte (meme dessin que le dashboard,
-// voir drawChart), avec la valeur du point le plus proche au survol.
+// voir drawChart), avec au survol la valeur du point le plus proche, ou le
+// texte d'une offre sur son icone (i).
 Item {
     id: root
 
@@ -49,7 +50,18 @@ Item {
         onExited: tip.visible = false
         onPositionChanged: mouse => {
             const m = root.mapping;
-            if (!m || !m.visible.length) return;
+            if (!m) return;
+            const offer = Core.offerAt(m.marks, mouse.x, mouse.y);
+            tip.isOffer = !!offer;
+            if (offer) {
+                tipText.text = Core.offerText(offer, root.now);
+                tip.x = Math.max(0, Math.min(mouse.x + 12, root.width - tip.width));
+                tip.y = mouse.y + 16;
+                tip.visible = true;
+                return;
+            }
+            tip.y = 4;
+            if (!m.visible.length) { tip.visible = false; return; }
             let nearest = m.visible[0];
             let best = Infinity;
             m.visible.forEach(p => {
@@ -68,9 +80,10 @@ Item {
 
     Rectangle {
         id: tip
+        property bool isOffer: false
         visible: false
         y: 4
-        width: tipText.implicitWidth + 12
+        width: tipText.width + 12
         height: tipText.implicitHeight + 6
         color: root.colors["--panel"] || "white"
         border.color: root.colors["--border"] || "gray"
@@ -79,7 +92,10 @@ Item {
         Text {
             id: tipText
             anchors.centerIn: parent
-            color: root.colors["--text"] || "black"
+            width: Math.min(implicitWidth, root.width - 24)
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: (tip.isOffer ? root.colors["--offer"] : root.colors["--text"]) || "black"
             font.pixelSize: root.fontSize
         }
     }
