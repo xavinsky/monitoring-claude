@@ -1,6 +1,6 @@
 ---
 name: quota-zone-gate
-description: "Verifie via ~/.local/bin/claude_wait.sh (un seul script, aucun token de modele consomme) si le quota Claude Code (session 5h ET semaine 7j, plus le plafond Fable 7j pour une tache Fable via --fable) est en zone standard ET si on est en heures creuses Anthropic (planning calcule localement). Ne se declenche que sur demande EXPLICITE de l'utilisateur (ex: 'check le quota', 'est-ce qu'on peut lancer X maintenant', 'attends la zone verte', 'attends les heures creuses', 'active le garde-fou quota avant cette tache') - jamais de sa propre initiative avant une tache non urgente/lourde sans que l'utilisateur l'ait demande. Une fois invoque pour une tache a venir, toutes les dimensions bloquent symetriquement : si l'une n'est pas favorable, programme un reveil unique a l'heure de reprise donnee par le script (CronCreate one-shot) - sauf si la tache est urgente, auquel cas on procede quand meme immediatement."
+description: "Verifie via ~/.local/bin/claude_wait.sh (un seul script, aucun token de modele consomme) si le quota Claude Code (session 5h ET semaine 7j, plus le plafond Fable 7j pour une tache Fable via --fable) est en zone standard. Ne se declenche que sur demande EXPLICITE de l'utilisateur (ex: 'check le quota', 'est-ce qu'on peut lancer X maintenant', 'attends la zone verte', 'active le garde-fou quota avant cette tache') - jamais de sa propre initiative avant une tache non urgente/lourde sans que l'utilisateur l'ait demande. Une fois invoque pour une tache a venir, tous les quotas bloquent symetriquement : si l'un n'est pas favorable, programme un reveil unique a l'heure de reprise donnee par le script (CronCreate one-shot) - sauf si la tache est urgente, auquel cas on procede quand meme immediatement."
 ---
 
 # Quota zone gate
@@ -15,17 +15,15 @@ l'utilisateur de decider quand l'activer.
 
 Une fois invoque, il sert de garde-fou avant de demarrer la tache visee
 (typiquement un gros lot de forks paralleles, une boucle de recherche
-longue, un refactor etendu...) : il verifie a la fois le quota Claude Code
-(zone standard/alerte) et les heures de pointe Anthropic (heures creuses
-ou non), et si la tache n'est pas urgente, attend que les deux soient
-favorables avant de commencer plutot que de risquer d'epuiser le quota ou
-de tourner en pleine heure de pointe.
+longue, un refactor etendu...) : il verifie le quota Claude Code (zone
+standard/alerte), et si la tache n'est pas urgente, attend que tous les
+quotas soient favorables avant de commencer plutot que de risquer de les
+epuiser.
 
 Repose sur le script `claude_wait.sh` du projet monitoring-claude
 (installe en lien symbolique dans `~/.local/bin/` par son `install.sh`),
 qui interroge en direct l'API usage d'Anthropic (aucun token de modele
-consomme - lecture de compte en lecture seule), calcule les heures de
-pointe localement, puis affiche une recommandation combinee prete a
+consomme - lecture de compte en lecture seule), puis affiche une recommandation combinee prete a
 l'emploi.
 
 ## Etape 1 : determiner si la tache est urgente
@@ -65,17 +63,19 @@ Ajoute `--fable` si la tache tournera sur un modele Fable (la session en
 cours est sur Fable, ou les forks/sous-agents seront lances avec
 `model: "fable"`). Sans cette option, la ligne `Fable (7j)` reste
 affichee mais le plafond Fable ne bloque pas : une tache sur Opus/Sonnet
-ne le consomme pas.
+ne le consomme pas. Sur Pro, Fable est hors quota : avec `--fable`, le
+script signale que la tache sera facturee en credits d'usage ; dis-le a
+l'utilisateur avant de la lancer. Sur un plan sans limite 5h (Ultra), la
+ligne `Session (5h)` l'indique et ne bloque pas.
 
 Sortie type (cas bloquant, ici sur la semaine - c'est le cas le plus
 long, jusqu'a une trentaine d'heures) :
 
 ```
-Abonnement    : Max 5x (les % ci-dessous sont relatifs au quota de ce plan)
+Abonnement    : Max (les % ci-dessous sont relatifs au quota de ce plan)
 Session (5h)  : 61% - zone ALERTE - retour en zone standard dans 1h11 (vers 10:15) - reprise a 10:17 (+2min)
 Semaine (7j)  : 60% - zone ALERTE - retour en zone standard dans 36h56 (vers 01/08 22:00) - reprise a 01/08 22:10 (+10min)
 Fable (7j)    : 20% - deja en zone STANDARD.
-Heures creuses : OUI (hors heures de pointe) - vitesse 'normal' - prochaine periode de pointe dans 4h12 (vers 15:00).
 
 => Tache non urgente : ATTENDRE 37h06 (jusqu'a 01/08 22:11) - session en zone alerte + semaine en zone alerte.
 => Reprise : 2026-08-01T22:11+02:00 - cron "11 22 1 8 *" - delai 133560 s
@@ -85,13 +85,12 @@ Sortie type (cas favorable, lance avec `--fable` ; sans l'option,
 `+ Fable standard` n'apparait pas dans la derniere ligne) :
 
 ```
-Abonnement    : Max 5x (les % ci-dessous sont relatifs au quota de ce plan)
+Abonnement    : Max (les % ci-dessous sont relatifs au quota de ce plan)
 Session (5h)  : 32% - deja en zone STANDARD.
 Semaine (7j)  : 27% - deja en zone STANDARD.
 Fable (7j)    : 15% - deja en zone STANDARD.
-Heures creuses : OUI (hors heures de pointe) - vitesse 'normal' - prochaine periode de pointe dans 4h12 (vers 15:00).
 
-=> Tache non urgente : OK, rien ne bloque actuellement (session standard + semaine standard + Fable standard + heures creuses).
+=> Tache non urgente : OK, rien ne bloque actuellement (session standard + semaine standard + Fable standard).
 ```
 
 La ligne `=> Tache non urgente : ...` donne deja la decision et, si besoin
@@ -106,8 +105,8 @@ nulle d'ici la) plus une marge : +2 min pour la session 5h, +10 min pour
 la semaine 7j et le plafond Fable, arrondie a la minute superieure et
 jamais pile sur :00 ou :30.
 
-**Toutes les dimensions (session 5h, semaine 7j, plafond Fable 7j pour une
-tache Fable, heures de pointe) bloquent symetriquement** - le plafond Fable
+**Tous les quotas (session 5h, semaine 7j, plafond Fable 7j pour une tache
+Fable) bloquent symetriquement** - le plafond Fable
 suit la meme regle de pacing que la semaine, sur son propre % (relatif au
 plafond Fable, pas au quota 7j global) ; la ligne `Fable (7j)` n'apparait
 pas si le plan n'a pas de plafond Fable. La semaine peut representer une
@@ -117,15 +116,11 @@ alors qu'on est deja au-dessus du pacing.
 
 - Si le script echoue (`Erreur : la verification du quota usage a
   echoue...` sur stderr, code de sortie non nul - API usage Anthropic
-  inaccessible, ou token absent/expire ; les heures de pointe etant
-  calculees localement, elles ne peuvent pas le faire echouer) : ne
+  inaccessible, ou token absent/expire) : ne
   bloque pas indefiniment pour autant - previens l'utilisateur que la
   verification a echoue, puis procede quand meme (fail-open : le pire cas
   est de retomber sur une erreur de limite de session deja connue et
-  recuperable, pas un blocage silencieux). Si seule la semaine n'a pas pu
-  etre lue, le script le signale sur sa ligne ("verification
-  indisponible") et calcule quand meme la recommandation sur la base du
-  reste.
+  recuperable, pas un blocage silencieux).
 - Si `~/.local/bin/claude_wait.sh` est introuvable, monitoring-claude
   n'est pas installe (ou son `install.sh` n'a pas ete relance) : previens
   l'utilisateur et procede sans verification.
