@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Genere les captures du README a partir de donnees de quota fictives.
 
-Deux profils, Pro et Max 5x, en vue standard et compacte. Les donnees
+Deux profils, Pro et Max, en vue standard et compacte. Les donnees
 simulent trois semaines d'usage : journees de travail et soirees, nuits
 machine eteinte, taches non urgentes lancees derriere le skill
 quota-zone-gate (plateaux quand il bloque), un pic urgent qui touche la
-zone alerte dans la fenetre 5h en cours, et en Max 5x un jour Fable par
+zone alerte dans la fenetre 5h en cours, et en Max un jour Fable par
 semaine. Aucune jauge ne depasse sa ligne de pacing de plus de 2 points. Chaque semaine complete finit
 dans la plage de consommation du profil, et l'etat affiche est en zone
 standard. Rien n'est lu ni ecrit dans les donnees reelles.
@@ -38,7 +38,7 @@ SCENARIOS = {
     # sess_per_week : % de session 5h consommes par % de quota 7j
     # fable         : un jour par semaine ou les taches tournent sur Fable
     "pro": dict(tier="default_claude_ai", weekly_range=(40, 75), sess_per_week=10.0, fable=False),
-    "max5x": dict(tier="default_claude_max_5x", weekly_range=(20, 55), sess_per_week=16.0, fable=True),
+    "max": dict(tier="default_claude_max_5x", weekly_range=(20, 55), sess_per_week=16.0, fable=True),
 }
 
 PACING_START, PACING_END = 30.0, 90.0

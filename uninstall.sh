@@ -21,7 +21,7 @@ for arg in "$@"; do
   esac
 done
 
-for name in claude-usage-log claude-peak-status; do
+for name in claude-usage-log claude-offres claude-peak-status; do
   echo "==> Arret et desactivation de $name.timer"
   systemctl --user disable --now "$name.timer" 2>/dev/null || true
   rm -f "$UNIT_DIR/$name.service" "$UNIT_DIR/$name.timer"
@@ -42,6 +42,7 @@ remove_link() {
 
 remove_link "$SKILLS_DIR/quota-zone-gate" "$REPO_DIR/skills/quota-zone-gate"
 remove_link "$BIN_DIR/claude_wait.sh" "$REPO_DIR/bin/claude_wait.sh"
+remove_link "$BIN_DIR/claude_offre.py" "$REPO_DIR/bin/claude_offre.py"
 # Widget Plasma : copie, supprimee seulement si elle a ete installee depuis
 # ce depot.
 plasmoid_dir="$PLASMOIDS_DIR/$PLASMOID_ID"

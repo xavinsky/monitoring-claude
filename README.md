@@ -7,9 +7,9 @@ avant de lancer une tache **non urgente** en tache de fond (gros lot de
 forks, boucle longue...), pour eviter de se retrouver sans quota au
 moment ou une tache vraiment importante/urgente en aurait besoin.
 
-> Prevu pour un usage avec un **abonnement Claude Pro (ou Max)** utilise
-> via **Claude Code** - c'est ce plan d'abonnement qui a des quotas
-> 5h/7j a suivre. Pas concerne si tu utilises une cle API facturee a
+> Prevu pour un usage avec un **abonnement Claude Pro, Max ou Ultra**
+> utilise via **Claude Code** - c'est ce plan d'abonnement qui a des quotas
+> a suivre (voir [les regles par plan](README.infra.md#regles-des-quotas-par-plan)). Pas concerne si tu utilises une cle API facturee a
 > l'usage.
 
 <table align="center" width="100%">
@@ -24,15 +24,15 @@ moment ou une tache vraiment importante/urgente en aurait besoin.
   <td align="center"><a href="docs/screenshots/dashboard-pro-compact.png"><img src="docs/screenshots/dashboard-pro-compact.png" width="100%" alt="Dashboard Pro - vue compacte"></a></td>
 </tr>
 <tr>
-  <th>Max 5x</th>
-  <td align="center"><a href="docs/screenshots/dashboard-max5x-normal.png"><img src="docs/screenshots/dashboard-max5x-normal.png" width="100%" alt="Dashboard Max 5x - vue standard"></a></td>
-  <td align="center"><a href="docs/screenshots/dashboard-max5x-compact.png"><img src="docs/screenshots/dashboard-max5x-compact.png" width="100%" alt="Dashboard Max 5x - vue compacte"></a></td>
+  <th>Max</th>
+  <td align="center"><a href="docs/screenshots/dashboard-max-normal.png"><img src="docs/screenshots/dashboard-max-normal.png" width="100%" alt="Dashboard Max - vue standard"></a></td>
+  <td align="center"><a href="docs/screenshots/dashboard-max-compact.png"><img src="docs/screenshots/dashboard-max-compact.png" width="100%" alt="Dashboard Max - vue compacte"></a></td>
 </tr>
 </table>
 
 ## Prerequis
 
-- Linux avec systemd (timers utilisateur `systemctl --user`)
+- Linux avec systemd (timer utilisateur `systemctl --user`)
 - `bash`, `curl`, `jq`, `python3` (>= 3.7)
 - Claude Code connecte avec un abonnement (le token OAuth qu'il stocke
   dans `~/.claude/.credentials.json` sert a lire le quota)
@@ -45,7 +45,7 @@ cd monitoring-claude
 ./install.sh
 ```
 
-Installe les timers de collecte, genere le dashboard, et installe le
+Installe les timers (collecte, offres), genere le dashboard, et installe le
 skill Claude Code (et le widget KDE Plasma si Plasma est present). Le
 depot est l'installation : `install.sh` pose des liens symboliques et des
 unites systemd qui pointent vers le depot - ne pas le supprimer ni le
@@ -92,6 +92,23 @@ la zone verte"...). Si tu l'actives pour une tache **non urgente** ou
 quota est trop juste, il decale la tache au lieu de la lancer tout de
 suite. Les taches urgentes ne sont jamais bloquees.
 
+### Offres speciales
+
+Les promos et remises a zero offertes par Anthropic ne sont exposees par
+aucune API. La liste des offres connues est publiee dans
+[offres.csv](offres.csv) et telechargee une fois par jour. On peut y ajouter
+les siennes :
+
+```bash
+claude_offre.py ajouter reset "Reset offert" --fin "2027-02-01 09:00"
+claude_offre.py liste
+claude_offre.py retirer 2      # reset utilise, offre qui ne me concerne pas
+claude_offre.py actualiser     # sans attendre le telechargement quotidien
+```
+
+Le dashboard, le widget et `claude_wait.sh` les affichent tant qu'elles
+courent, sans changer le calcul des zones.
+
 ### 2. Visualiser le dashboard
 
 Ouvre `www/index.html` dans un navigateur (double-clic, ou `xdg-open
@@ -100,24 +117,23 @@ elle-meme toutes les 2 minutes pour rester a jour (l'appel a l'API,
 lui, n'est fait que toutes les 10 min par le timer - voir
 [Installation](#installation)).
 
-Voir [README.infra.md](README.infra.md#zone-standard-zone-alerte-et-zone-de-pointe)
+Voir [README.infra.md](README.infra.md#zone-standard-et-zone-alerte)
 pour le detail du calcul des zones affichees sur les graphes.
 
 ### 3. Widget KDE Plasma
 
 Sous KDE Plasma 6, `install.sh` installe aussi un widget "Quota Claude" a
 ajouter a la barre des taches (clic droit sur la barre > Ajouter ou gerer
-des composants graphiques). Dans la barre : un mini-graphe par quota (5h,
-7j, et Fable si l'abonnement en a un) sur sa periode en cours, avec le %
+des composants graphiques). Dans la barre : un mini-graphe par quota (5h
+et Fable si l'abonnement en a un, 7j) sur sa periode en cours, avec le %
 colore et un fond rouge pale en zone alerte ; le survol donne le detail
 (heure de sortie de zone alerte, resets). Au clic : la vue compacte du
 dashboard dans un popup.
 
 ## Fonctionnalites et composants
 
-- Collecte automatique en arriere-plan (2 timers systemd user, aucun
-  cout en token) de l'usage 5h/7j, du plafond Fable 7j et du statut
-  heures de pointe/creuses.
+- Collecte automatique en arriere-plan (1 timer systemd user, aucun
+  cout en token) de l'usage 5h/7j et du plafond Fable 7j.
 - Suivi du plan d'abonnement : les % sont relatifs au quota du plan, donc
   un passage Pro <-> Max coupe la courbe et affiche un marqueur plutot que
   de laisser croire a une chute de consommation.

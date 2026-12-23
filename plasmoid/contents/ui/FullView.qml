@@ -8,6 +8,7 @@ ColumnLayout {
     id: root
 
     property var points: []
+    property var offers: []
     property real now: 0
     property var colors: ({})
     property int fontSize: 12
@@ -22,7 +23,12 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 8
 
-        StatCard { label: "5h"; gauge: root.summary ? root.summary.session : null; colorVar: "--standard-text" }
+        StatCard {
+            visible: !(root.summary && !root.summary.session)
+            label: "5h"
+            gauge: root.summary ? root.summary.session : null
+            colorVar: "--standard-text"
+        }
         StatCard { label: "7j"; gauge: root.summary ? root.summary.weekly : null; colorVar: "--weekly" }
         StatCard {
             visible: !!(root.summary && root.summary.fable)
@@ -46,15 +52,28 @@ ColumnLayout {
         }
     }
 
+    Repeater {
+        model: root.offers
+        Text {
+            required property var modelData
+            text: Core.offerText(modelData, root.now)
+            textFormat: Text.PlainText
+            color: root.colors["--offer"] || "purple"
+            font.pixelSize: root.fontSize
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         spacing: 8
 
         QuotaChart {
+            visible: !(root.summary && !root.summary.session)
             Layout.fillWidth: true
             Layout.fillHeight: true
             points: root.points
+            offers: root.offers
             now: root.now
             colors: root.colors
             fontSize: root.fontSize
@@ -64,6 +83,7 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             points: root.points
+            offers: root.offers
             now: root.now
             colors: root.colors
             fontSize: root.fontSize

@@ -20,9 +20,9 @@
     --alert-text: #b3392d;
     --standard-text: #2e7d4f;
     --stale-text: #b3690b;
-    --peak-hatch: rgba(90, 90, 100, 0.35);
     --now-line: #9333ea;
     --plan-line: #0d7c8c;
+    --offer: #c2257a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -40,9 +40,9 @@
       --alert-text: #f0837a;
       --standard-text: #6fce9e;
       --stale-text: #f0a84e;
-      --peak-hatch: rgba(190, 190, 200, 0.3);
       --now-line: #c084fc;
       --plan-line: #4bc4d6;
+      --offer: #f072b6;
     }
   }
   * { box-sizing: border-box; }
@@ -142,11 +142,8 @@
   .legend .l-fable::before { background: var(--fable); }
   .legend .l-alert::before { background: var(--alert-zone); border: 1px solid var(--pacing-line); border-radius: 3px; }
   .legend .l-standard::before { background: var(--standard-zone); border: 1px solid var(--pacing-line); border-radius: 3px; }
-  .legend .l-peak::before {
-    background: repeating-linear-gradient(45deg, var(--peak-hatch) 0 2px, transparent 2px 6px);
-    border: 1px solid var(--muted);
-    border-radius: 3px;
-  }
+  .offers { color: var(--offer); font-size: 1.1rem; margin-bottom: 10px; }
+  .offers:empty { display: none; }
   .tooltip {
     position: absolute;
     background: var(--panel);
@@ -178,8 +175,10 @@
     </div>
   </div>
 
+  <div class="offers" id="offers"></div>
+
   <div class="charts-row">
-  <div class="chart-section">
+  <div class="chart-section" id="section-session">
     <div class="chart-header">
       <h2>Quota 5h</h2>
       <span class="chart-subtitle">Dernieres 24 heures</span>
@@ -188,7 +187,6 @@
         <span class="l-standard">zone standard</span>
         <span class="l-alert">zone alerte</span>
         <span class="l-exit">sortie de zone alerte</span>
-        <span class="l-peak">heures de pointe (Anthropic)</span>
         <span class="l-now">maintenant</span>
       </span>
     </div>
@@ -226,6 +224,8 @@
 // Donnees embarquees directement a la generation (voir bin/generate-page.py) -
 // pas de fetch, donc ca fonctionne en ouvrant le fichier tel quel (file://).
 const RAW_CSV = `__CCUSAGE_CSV__`;
+
+const OFFERS = parseOffersCsv(`__OFFERS_CSV__`, Date.now());
 
 function escapeHtml(text) {
   return text.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -333,14 +333,18 @@ function fillStats(el, points, short) {
       </div>
     </div>`;
 
-  el.innerHTML = `
+  // Pas de carte 5h sur un plan sans limite 5h.
+  const sessionCard = isNaN(last.session) ? '' : `
     <div class="stat">
       <div class="stat-row">
         <span class="label">${sessionLabel}</span>
         <span class="value session ${sessionZone}">${last.session.toFixed(0)}%</span>
         <span class="reset">${sessionReset}</span>
       </div>
-    </div>
+    </div>`;
+
+  el.innerHTML = `
+    ${sessionCard}
     <div class="stat">
       <div class="stat-row">
         <span class="label">${weeklyLabel}</span>
@@ -369,18 +373,18 @@ function alertPrefix(cls) {
 const CHART_MAX_HEIGHT = 450;
 const CHART_MIN_HEIGHT = 200;
 function computeChartHeight(compact) {
-  const firstWrap = document.querySelector('.chart-wrap');
+  const firstWrap = document.querySelector('.chart-section:not([hidden]) .chart-wrap');
   if (!firstWrap) return CHART_MAX_HEIGHT;
   const top = firstWrap.getBoundingClientRect().top;
-  const sections = [...document.querySelectorAll('.chart-section')];
+  const sections = [...document.querySelectorAll('.chart-section:not([hidden])')];
   const bottom = Math.max(...sections.map(el =>
     el.getBoundingClientRect().bottom + parseFloat(getComputedStyle(el).marginBottom)));
-  const canvasHeights = [...document.querySelectorAll('.chart-wrap canvas')]
+  const canvasHeights = [...document.querySelectorAll('.chart-section:not([hidden]) canvas')]
     .map(c => c.getBoundingClientRect().height);
   const canvasTotal = compact ? Math.max(...canvasHeights) : canvasHeights.reduce((a, h) => a + h, 0);
   const overhead = bottom - top - canvasTotal;
   const available = window.innerHeight - top - overhead - 16;
-  const perChart = compact ? available : available / 2;
+  const perChart = compact ? available : available / canvasHeights.length;
   return Math.max(CHART_MIN_HEIGHT, Math.min(CHART_MAX_HEIGHT, Math.floor(perChart)));
 }
 
@@ -405,7 +409,7 @@ function renderChart(canvasId, tooltipId, points, opts) {
   // Tailles de police du canvas, choisies pour rester lisibles quelle que
   // soit la largeur d'ecran (les marges du graphe en dependent).
   const { x, visible } = drawChart(ctx, cssWidth, cssHeight, points, opts, {
-    col, compact, now: Date.now(), fontAxis: 20, fontDayLabel: 20, fontEmpty: 42,
+    col, compact, now: Date.now(), offers: OFFERS, fontAxis: 20, fontDayLabel: 20, fontEmpty: 42,
   });
 
   // Hover tooltip
@@ -438,7 +442,9 @@ function renderChart(canvasId, tooltipId, points, opts) {
 }
 
 function renderAll(points) {
-  renderChart('chart-session', 'tooltip-session', points, SESSION_CHART_OPTS);
+  if (!document.getElementById('section-session').hidden) {
+    renderChart('chart-session', 'tooltip-session', points, SESSION_CHART_OPTS);
+  }
   renderChart('chart-weekly', 'tooltip-weekly', points, WEEKLY_CHART_OPTS);
 }
 
@@ -459,6 +465,10 @@ const POINTS = parseUsageCsv(RAW_CSV);
 // Legende Fable masquee quand l'historique n'a aucune mesure Fable (plan
 // sans plafond Fable, comme Pro).
 document.querySelector('.legend .l-fable').hidden = !POINTS.some(p => !isNaN(p.fable));
+// Graphe 5h masque quand le plan courant n'a pas de limite 5h.
+const LAST_POINT = POINTS[POINTS.length - 1];
+document.getElementById('section-session').hidden = !!LAST_POINT && isNaN(LAST_POINT.session);
+document.getElementById('offers').innerHTML = OFFERS.map(o => `<div>${escapeHtml(offerText(o, Date.now()))}</div>`).join('');
 renderStats(POINTS);
 renderAll(POINTS);
 

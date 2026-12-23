@@ -1,16 +1,10 @@
 #!/usr/bin/env bash
-# Verification combinee, en un seul appel, de tout ce qui doit etre au vert
-# avant de lancer une tache non urgente/lourde :
-#   1. Quota Claude Code (session 5h + semaine 7j + plafond Fable 7j) vs
+# Verification, en un seul appel, des quotas qui doivent etre au vert avant
+# de lancer une tache non urgente/lourde : Quota Claude Code (session 5h + semaine 7j + plafond Fable 7j) vs
 #      la ligne de pacing (voir www/template.html : droite lineaire de 30%
 #      en debut de periode a 90% en fin de periode). Interroge l'API
 #      Anthropic en direct a chaque appel (aucun token de modele consomme).
-#   2. Heures de pointe Anthropic (jours ouvrables 13h-19h UTC). N'appelle
-#      pas promoclock.co, service maintenu benevolement par un tiers : le
-#      planning etant fixe et public, il est recalcule localement (meme
-#      regle que www/template.html). Le libelle de vitesse
-#      ("normal"/"reduced") vient du dernier releve de log-peak-status.sh
-#      dans peak-status.csv, pour l'affichage seulement.
+# Un plan sans limite 5h (Ultra) n'a pas de dimension session.
 #
 # Installe par install.sh en lien symbolique ~/.local/bin/claude_wait.sh,
 # le chemin qu'utilise le skill quota-zone-gate.
@@ -33,9 +27,7 @@ REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 # shellcheck source=bin/lib-anthropic.sh
 . "$REPO_DIR/bin/lib-anthropic.sh"
 
-PEAK_CSV="$HOME/.config/monitoring-claude/peak-status.csv"
-
-# --- 1. Quota usage (session 5h / semaine 7j / Fable 7j) ---
+# --- Quota usage (session 5h / semaine 7j / Fable 7j) ---
 
 session_usage="" session_reset="" weekly_usage="" weekly_reset="" tier=""
 fable_usage="" fable_reset=""
@@ -55,34 +47,25 @@ if [ -n "$token" ]; then
   tier=$(rate_limit_tier "$token")
 fi
 
-# --- 2. Heures de pointe (calcul local + vitesse depuis le CSV) ---
-
-peak_speed=""
-if [ -f "$PEAK_CSV" ]; then
-  last_peak_line=$(tail -n1 "$PEAK_CSV")
-  if [ "$last_peak_line" != "timestamp,status,is_peak,is_off_peak,is_weekend,session_limit_speed,next_change,minutes_until_change" ] && [ -n "$last_peak_line" ]; then
-    IFS=',' read -r _ts _status _is_peak _is_off_peak _is_weekend peak_speed _next_change _minutes <<< "$last_peak_line"
-  fi
-fi
-
-if [ -z "$session_usage" ]; then
+if [ -z "$weekly_usage" ]; then
   echo "Erreur : la verification du quota usage a echoue (API Anthropic inaccessible ou token absent/expire)." >&2
   exit 1
 fi
 
-python3 - "$session_usage" "$session_reset" "$weekly_usage" "$weekly_reset" "$peak_speed" "$tier" "$fable_usage" "$fable_reset" "$fable_task" <<'PYEOF'
+python3 - "$session_usage" "$session_reset" "$weekly_usage" "$weekly_reset" "$tier" "$fable_usage" "$fable_reset" "$fable_task" <<'PYEOF'
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 
-session_usage, session_reset, weekly_usage, weekly_reset, peak_speed, tier, fable_usage, fable_reset, fable_task = sys.argv[1:10]
+session_usage, session_reset, weekly_usage, weekly_reset, tier, fable_usage, fable_reset, fable_task = sys.argv[1:9]
 fable_task = fable_task == "true"
 
 # Les pourcentages de quota sont relatifs au quota du plan : un 60% en Pro
-# et un 60% en Max 5x ne representent pas la meme consommation absolue.
+# et un 60% en Max ne representent pas la meme consommation absolue.
 TIER_LABELS = {
     "default_claude_ai": "Pro",
-    "default_claude_max_5x": "Max 5x",
-    "default_claude_max_20x": "Max 20x",
+    "default_claude_max_5x": "Max",
+    "default_claude_max_20x": "Ultra",
 }
 print(f"{'Abonnement':14s}: {TIER_LABELS.get(tier, tier) if tier else 'inconnu'} (les % ci-dessous sont relatifs au quota de ce plan)")
 
@@ -166,7 +149,11 @@ def report_usage(label, usage_str, reset_iso, period_seconds):
     return wait_s + margin
 
 
-session_wait = report_usage("Session (5h)", session_usage, session_reset, SESSION_PERIOD)
+if session_usage:
+    session_wait = report_usage("Session (5h)", session_usage, session_reset, SESSION_PERIOD)
+else:
+    session_wait = 0.0
+    print(f"{'Session (5h)':14s}: pas de limite 5h renvoyee pour ce plan.")
 weekly_wait = report_usage("Semaine (7j)", weekly_usage, weekly_reset, WEEKLY_PERIOD)
 # Plafond Fable : meme regle de pacing que la semaine, mais ne bloque que
 # les taches Fable (--fable). Pas de ligne du tout si le plan n'a pas de
@@ -175,47 +162,38 @@ fable_wait = report_usage("Fable (7j)", fable_usage, fable_reset, WEEKLY_PERIOD)
 if fable_wait > 0 and not fable_task:
     print(f"{'':14s}  (ignore : tache non Fable - relancer avec --fable si elle tourne sur Fable)")
     fable_wait = 0.0
-
-
-# Heures de pointe : jours ouvrables (lundi-vendredi) 13h-19h UTC, jamais
-# le week-end - meme regle fixe que le hachurage du graphe Quota 5h dans
-# www/template.html, recalculee ici plutot que de dependre d'un appel
-# reseau ou d'un CSV loggue une fois par jour (qui serait systematiquement
-# perime des qu'on passe la frontiere peak/off-peak dans la journee).
-def is_peak_at(dt):
-    return dt.weekday() <= 4 and 13 <= dt.hour < 19
-
-
-is_peak_now = is_peak_at(now_dt)
-if is_peak_now:
-    next_change_dt = now_dt.replace(hour=19, minute=0, second=0, microsecond=0)
-else:
-    candidate = now_dt.replace(hour=13, minute=0, second=0, microsecond=0)
-    if candidate <= now_dt:
-        candidate += timedelta(days=1)
-    while candidate.weekday() > 4:
-        candidate += timedelta(days=1)
-    next_change_dt = candidate
-
-peak_wait = max(0.0, (next_change_dt - now_dt).total_seconds())
-speed_txt = f" - vitesse '{peak_speed}'" if peak_speed and not is_peak_now else ""
-when = next_change_dt.astimezone().strftime(" (vers %H:%M)")
-if is_peak_now:
-    print(f"Heures creuses : NON (heures de pointe en cours) - retour en heures creuses dans {fmt_duration(peak_wait)}{when}.")
-else:
-    print(f"Heures creuses : OUI (hors heures de pointe){speed_txt} - prochaine periode de pointe dans {fmt_duration(peak_wait)}{when}.")
-
+# Sur Pro, Fable est hors quota du plan : une tache Fable ne consomme que des
+# credits d'usage, qu'aucune attente ne change.
+fable_off_plan = fable_task and tier == "default_claude_ai" and not fable_usage
+if fable_off_plan:
+    print(f"{'Fable':14s}: hors quota du plan Pro - facture en credits d'usage.")
 # --- Recommandation combinee, pour une tache NON URGENTE uniquement ---
-# Toutes les dimensions bloquent symetriquement (session 5h, semaine 7j,
-# Fable 7j pour une tache Fable, heures de pointe) : le blocage global est
-# le plus long des delais encore actifs.
+# Tous les quotas bloquent symetriquement (session 5h, semaine 7j, Fable 7j
+# pour une tache Fable) : le blocage global est le plus long des delais actifs.
 # La semaine peut representer une trentaine d'heures d'attente - assume,
 # c'est voulu (voir skill quota-zone-gate) : on prefere attendre plutot que
 # de continuer a consommer alors qu'on est deja au-dessus du pacing.
-overall_wait = max(session_wait, weekly_wait, fable_wait, peak_wait if is_peak_now else 0.0)
+overall_wait = max(session_wait, weekly_wait, fable_wait)
+
+# Offres en cours (voir claude_offre.py) : rappel seulement.
+offers_file = os.path.expanduser("~/.config/monitoring-claude/offres-affichees.csv")
+if os.path.exists(offers_file):
+    with open(offers_file) as f:
+        for line in f.read().splitlines()[1:]:
+            if line.count(",") < 3:
+                continue
+            kind, start, end, label = line.split(",", 3)
+            start_dt, end_dt = (datetime.fromisoformat(d).astimezone() for d in (start, end))
+            if start_dt <= now_dt < end_dt:
+                verb = "a declencher avant le" if kind == "reset" else "jusqu'au"
+                print(f"{'Offre':14s}: {label} ({verb} {end_dt:%d/%m %H:%M})")
 print()
 if overall_wait <= 0:
-    print(f"=> Tache non urgente : OK, rien ne bloque actuellement (session standard + semaine standard{' + Fable standard' if fable_usage and fable_task else ''} + heures creuses).")
+    ok = ["session standard"] if session_usage else []
+    ok.append("semaine standard")
+    if fable_usage and fable_task:
+        ok.append("Fable standard")
+    print(f"=> Tache non urgente : OK, rien ne bloque actuellement ({' + '.join(ok)}).")
 else:
     reprise = reprise_at(now + overall_wait)
     overall_wait = (reprise - now_dt).total_seconds()
@@ -229,8 +207,6 @@ else:
         blockers.append("semaine en zone alerte")
     if fable_wait > 0:
         blockers.append("Fable en zone alerte")
-    if is_peak_now:
-        blockers.append("heures de pointe")
     print(f"=> Tache non urgente : ATTENDRE {fmt_duration(overall_wait)} (jusqu'a {when_overall}) - {' + '.join(blockers)}.")
     # Heure de reprise sous forme exploitable pour programmer le reveil
     # (cron one-shot en heure locale, ou delai en secondes).

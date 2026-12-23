@@ -23,9 +23,10 @@ function parseUsageCsv(text) {
   return text.split('\n')
     .filter(l => /^\d/.test(l))
     .map(l => l.split(','))
-    .filter(c => c.length >= 5 && c[1] !== '' && c[3] !== '')
+    .filter(c => c.length >= 5 && c[3] !== '')
     .map(c => ({
       ts: new Date(c[0]),
+      // NaN quand le plan n'a pas de limite 5h.
       session: parseFloat(c[1]),
       sessionReset: c[2],
       weekly: parseFloat(c[3]),
@@ -38,14 +39,36 @@ function parseUsageCsv(text) {
     }));
 }
 
+// Offres a afficher (offres-affichees.csv, voir bin/claude_offre.py). Les
+// offres terminees sont ignorees.
+function parseOffersCsv(text, now) {
+  return text.split('\n')
+    .map(l => l.split(','))
+    .filter(c => c.length >= 4 && (c[0] === 'promo' || c[0] === 'reset'))
+    .map(c => ({
+      type: c[0],
+      start: new Date(c[1]).getTime(),
+      end: new Date(c[2]).getTime(),
+      label: c.slice(3).join(','),
+    }))
+    .filter(o => o.end > now);
+}
+
+// "Reset offert : ... (avant le 25/12 08:59)"
+function offerText(o, now) {
+  const when = t => `${fmtDM(new Date(t))} ${fmtHM(new Date(t))}`;
+  if (o.start > now) return `${o.label} (a partir du ${when(o.start)})`;
+  return `${o.label} (${o.type === 'reset' ? 'avant' : "jusqu'au"} ${when(o.end)})`;
+}
+
 // Palier d'abonnement (colonne rate_limit_tier du CSV). Les % renvoyes par
-// l'API sont relatifs au quota du plan : un 60% en Pro et un 60% en Max 5x
+// l'API sont relatifs au quota du plan : un 60% en Pro et un 60% en Max
 // ne representent pas la meme consommation absolue. Les lignes anterieures
 // au suivi du plan ont un palier vide.
 var TIER_LABELS = {
   default_claude_ai: 'Pro',
-  default_claude_max_5x: 'Max 5x',
-  default_claude_max_20x: 'Max 20x',
+  default_claude_max_5x: 'Max',
+  default_claude_max_20x: 'Ultra',
 };
 
 // Libelle lisible d'un palier ; un palier absent du mapping est rendu brut.
@@ -135,8 +158,8 @@ function zoneClass(usage, resetIso, periodMs, now) {
 }
 
 // Etat courant de chaque quota d'apres la derniere mesure : usage, reset,
-// zone et, en zone alerte, heure de sortie (ms epoch). fable est null quand
-// le plan n'a pas de plafond Fable.
+// zone et, en zone alerte, heure de sortie (ms epoch). session est null quand
+// le plan n'a pas de limite 5h, fable quand il n'a pas de plafond Fable.
 function quotaSummary(points, now) {
   if (!points.length) return null;
   const last = points[points.length - 1];
@@ -154,51 +177,10 @@ function quotaSummary(points, now) {
     ageMs: now - last.ts.getTime(),
     stale: now - last.ts.getTime() > STALE_THRESHOLD_MS,
     tier: last.tier,
-    session: gauge(last.session, last.sessionReset, SESSION_PERIOD_MS),
+    session: isNaN(last.session) ? null : gauge(last.session, last.sessionReset, SESSION_PERIOD_MS),
     weekly: gauge(last.weekly, last.weeklyReset, WEEKLY_PERIOD_MS),
     fable: isNaN(last.fable) ? null : gauge(last.fable, last.fableReset, WEEKLY_PERIOD_MS),
   };
-}
-
-// Heures de pointe Anthropic (voir promoclock.co) : jours ouvrables,
-// 13h-19h UTC (= 15h-21h a Paris en ete). Fixe en UTC dans la definition
-// officielle, donc pas de souci de changement d'heure ete/hiver a gerer
-// ici. Retourne les intervalles [debut,fin] (ms epoch) qui chevauchent la
-// fenetre visible.
-function getPeakIntervalsUTC(windowStart, windowEnd) {
-  const intervals = [];
-  const dayStart = new Date(windowStart);
-  dayStart.setUTCHours(0, 0, 0, 0);
-  for (let d = dayStart.getTime(); d < windowEnd; d += DAY_MS) {
-    const utcDay = new Date(d).getUTCDay(); // 0=dimanche ... 6=samedi
-    if (utcDay >= 1 && utcDay <= 5) {
-      const peakStart = d + 13 * HOUR_MS;
-      const peakEnd = d + 19 * HOUR_MS;
-      if (peakEnd > windowStart && peakStart < windowEnd) {
-        intervals.push([Math.max(peakStart, windowStart), Math.min(peakEnd, windowEnd)]);
-      }
-    }
-  }
-  return intervals;
-}
-
-function drawHatchedRect(ctx, x1, y1, x2, y2, color, spacing) {
-  if (x2 <= x1) return;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x1, y1, x2 - x1, y2 - y1);
-  ctx.clip();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
-  const h = y2 - y1;
-  const w = x2 - x1;
-  for (let off = -h; off < w + h; off += spacing) {
-    ctx.beginPath();
-    ctx.moveTo(x1 + off, y1);
-    ctx.lineTo(x1 + off + h, y2);
-    ctx.stroke();
-  }
-  ctx.restore();
 }
 
 // Bornes horaires (une par heure pleine) dans [windowStart, windowEnd].
@@ -261,7 +243,6 @@ var SESSION_CHART_OPTS = {
   tickHourStep: 4,
   compactTickHourStep: 2,
   tooltipShowDate: false,
-  showPeakHatch: true,
   verticalGrid: 'hourly',
 };
 var WEEKLY_CHART_OPTS = {
@@ -335,7 +316,7 @@ function drawChart(ctx, cssWidth, cssHeight, points, opts, env) {
     windowEnd = endDay.getTime();
   }
 
-  const visible = points.filter(p => p.ts.getTime() >= windowStart && p.ts.getTime() <= now);
+  const visible = points.filter(p => p.ts.getTime() >= windowStart && p.ts.getTime() <= now && !isNaN(p[valueKey]));
 
   const x = (t) => padL + ((t - windowStart) / (windowEnd - windowStart)) * plotW;
   const y = (v) => padT + plotH - (v / maxY) * plotH;
@@ -445,14 +426,17 @@ function drawChart(ctx, cssWidth, cssHeight, points, opts, env) {
     ctx.setLineDash([]);
   }
 
-  // Heures de pointe Anthropic (hachures), uniquement si demande pour ce
-  // graphe (active sur la session/24h, pas sur la semaine/3 semaines pour
-  // eviter des dizaines de bandes fines).
-  if (opts.showPeakHatch) {
-    getPeakIntervalsUTC(windowStart, windowEnd).forEach(([s, e]) => {
-      drawHatchedRect(ctx, x(s), padT, x(e), padT + plotH, col('--peak-hatch'), 7);
-    });
-  }
+  // Offres : bandeau en haut du graphe sur la duree d'une promo, trait a
+  // l'echeance d'un reset offert.
+  (env.offers || []).forEach(o => {
+    ctx.fillStyle = col('--offer');
+    if (o.type === 'promo') {
+      const a = Math.max(o.start, windowStart), b = Math.min(o.end, windowEnd);
+      if (b > a) ctx.fillRect(x(a), padT, x(b) - x(a), 5);
+    } else if (o.end >= windowStart && o.end <= windowEnd) {
+      ctx.fillRect(x(o.end) - 1, padT, 3, plotH);
+    }
+  });
 
   if (!visible.length) {
     ctx.fillStyle = col('--muted');
@@ -535,15 +519,16 @@ function drawChart(ctx, cssWidth, cssHeight, points, opts, env) {
 
   // Data lines : serie principale, puis serie secondaire eventuelle
   // (dessinee par-dessus). Les points sans valeur coupent la courbe.
+  const inWindow = points.filter(p => p.ts.getTime() >= windowStart && p.ts.getTime() <= now);
   const drawSeries = (key, color) => {
-    const pts = visible.filter(p => !isNaN(p[key]));
+    const pts = inWindow.filter(p => !isNaN(p[key]));
     if (!pts.length) return;
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
     ctx.beginPath();
     let prevTier = null;
     let penDown = false;
-    visible.forEach(p => {
+    inWindow.forEach(p => {
       if (isNaN(p[key])) { penDown = false; return; }
       const xx = x(p.ts.getTime());
       const yy = y(p[key]);

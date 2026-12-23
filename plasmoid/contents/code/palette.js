@@ -17,7 +17,7 @@ var LIGHT = {
   '--alert-text': '#b3392d',
   '--standard-text': '#2e7d4f',
   '--stale-text': '#b3690b',
-  '--peak-hatch': 'rgba(90, 90, 100, 0.35)',
   '--now-line': '#9333ea',
   '--plan-line': '#0d7c8c',
+  '--offer': '#c2257a',
 };

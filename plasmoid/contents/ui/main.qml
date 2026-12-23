@@ -16,6 +16,7 @@ PlasmoidItem {
     id: root
 
     property var points: []
+    property var offers: []
     property real now: Date.now()
 
     readonly property var summary: Core.quotaSummary(points, now)
@@ -24,7 +25,10 @@ PlasmoidItem {
     // 3 semaines de mesures (une toutes les 10 min) suffisent aux graphes.
     readonly property string readCommand: 'tail -n 3300 "$HOME/.config/monitoring-claude/usage.csv"'
 
+    readonly property string offersCommand: 'cat "$HOME/.config/monitoring-claude/offres-affichees.csv" 2>/dev/null'
+
     function refresh() {
+        exec.connectSource(offersCommand);
         exec.connectSource(readCommand);
     }
 
@@ -45,6 +49,7 @@ PlasmoidItem {
             gaugeLine("Fable", summary.fable),
             `Derniere mesure il y a ${Core.fmtAge(summary.ageMs)}${summary.stale ? " (perimee)" : ""}`,
         ];
+        offers.forEach(o => lines.push(Core.offerText(o, now)));
         return lines.filter(l => l).join("\n");
     }
 
@@ -86,6 +91,7 @@ PlasmoidItem {
             anchors.fill: parent
             anchors.margins: Kirigami.Units.largeSpacing
             points: root.points
+            offers: root.offers
             now: root.now
             colors: Palette.LIGHT
             fontSize: root.fontSize
@@ -104,6 +110,9 @@ PlasmoidItem {
         connectedSources: []
         onNewData: (source, data) => {
             disconnectSource(source);
+            if (source === root.offersCommand) {
+                root.offers = Core.parseOffersCsv(data["stdout"] || "", Date.now());
+            }
             if (source === root.readCommand) {
                 root.points = Core.parseUsageCsv(data["stdout"] || "");
                 root.now = Date.now();

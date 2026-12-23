@@ -18,10 +18,11 @@ GridLayout {
     readonly property var summary: Core.quotaSummary(points, now)
     readonly property var gauges: {
         if (!summary) return [];
-        const list = [
-            { label: "5h", gauge: summary.session, valueKey: "session", resetKey: "sessionReset", periodMs: Core.SESSION_PERIOD_MS, colorVar: "--standard-text" },
-            { label: "7j", gauge: summary.weekly, valueKey: "weekly", resetKey: "weeklyReset", periodMs: Core.WEEKLY_PERIOD_MS, colorVar: "--weekly" },
-        ];
+        const list = [];
+        if (summary.session) {
+            list.push({ label: "5h", gauge: summary.session, valueKey: "session", resetKey: "sessionReset", periodMs: Core.SESSION_PERIOD_MS, colorVar: "--standard-text" });
+        }
+        list.push({ label: "7j", gauge: summary.weekly, valueKey: "weekly", resetKey: "weeklyReset", periodMs: Core.WEEKLY_PERIOD_MS, colorVar: "--weekly" });
         if (summary.fable) {
             list.push({ label: "Fable", gauge: summary.fable, valueKey: "fable", resetKey: "fableReset", periodMs: Core.WEEKLY_PERIOD_MS, colorVar: "--fable" });
         }

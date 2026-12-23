@@ -1,0 +1,6 @@
+[Unit]
+Description=Telechargement des offres Anthropic publiees
+
+[Service]
+Type=oneshot
+ExecStart="@EXEC_PATH@" actualiser

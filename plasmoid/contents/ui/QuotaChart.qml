@@ -7,6 +7,7 @@ Item {
     id: root
 
     property var points: []
+    property var offers: []
     property real now: 0
     property var colors: ({})
     property var opts: ({})
@@ -27,6 +28,7 @@ Item {
                 col: name => root.colors[name] || "gray",
                 compact: true,
                 now: root.now,
+                offers: root.offers,
                 fontAxis: root.fontSize,
                 fontDayLabel: root.fontSize,
                 fontEmpty: root.fontSize,
@@ -35,6 +37,7 @@ Item {
     }
 
     onPointsChanged: canvas.requestPaint()
+    onOffersChanged: canvas.requestPaint()
     onNowChanged: canvas.requestPaint()
     onColorsChanged: canvas.requestPaint()
     onWidthChanged: canvas.requestPaint()

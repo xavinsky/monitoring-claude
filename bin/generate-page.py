@@ -6,7 +6,11 @@ Le contenu du CSV est embarque directement comme chaine JS : la page
 generee fonctionne ouverte telle quelle (file://), sans serveur.
 """
 import os
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import claude_offre  # noqa: E402
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 DATA_FILE = Path.home() / ".config/monitoring-claude/usage.csv"
@@ -24,18 +28,19 @@ def escape_for_template_literal(text: str) -> str:
     return text.replace("</", "<\\/")
 
 
-def render(csv_text: str) -> str:
+def render(csv_text: str, offers_text: str = "") -> str:
     """Page complete : gabarit + logique partagee + donnees embarquees."""
     template = TEMPLATE_FILE.read_text()
     core = CORE_FILE.read_text()
     return (template
             .replace("/*__QUOTA_CORE_JS__*/", core)
+            .replace("__OFFERS_CSV__", escape_for_template_literal(offers_text))
             .replace("__CCUSAGE_CSV__", escape_for_template_literal(csv_text)))
 
 
 def main() -> None:
     csv_text = DATA_FILE.read_text() if DATA_FILE.exists() else DEFAULT_CSV
-    output = render(csv_text)
+    output = render(csv_text, claude_offre.write_shown())
 
     # Ecriture atomique : la page se recharge seule toutes les 2 min et ne
     # doit jamais tomber sur un fichier a moitie ecrit.

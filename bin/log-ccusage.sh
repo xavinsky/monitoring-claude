@@ -5,12 +5,12 @@
 #
 # Chaque ligne embarque aussi le palier d'abonnement (`rate_limit_tier`)
 # en vigueur au moment de la mesure. Les pourcentages renvoyes par l'API
-# sont relatifs au quota du plan : un 60% en Pro et un 60% en Max 5x ne
+# sont relatifs au quota du plan : un 60% en Pro et un 60% en Max ne
 # representent pas la meme consommation absolue, donc sans cette colonne
 # l'historique devient illisible des qu'on change d'abonnement.
 #
 # Les colonnes fable_* suivent la limite hebdomadaire propre aux modeles
-# Fable (entree `weekly_scoped` de `limits[]`) : sur Max, Fable a son propre
+# Fable (entree `weekly_scoped` de `limits[]`) : sur Max et Ultra, Fable a son propre
 # plafond a l'interieur du quota 7j, qui peut etre atteint alors que le
 # quota 7j global ne l'est pas. Le % est relatif a ce plafond Fable.
 set -euo pipefail
@@ -52,7 +52,8 @@ session_reset=$(echo "$body" | jq -r '.five_hour.resets_at // empty')
 weekly_usage=$(echo "$body" | jq -r '.seven_day.utilization // empty')
 weekly_reset=$(echo "$body" | jq -r '.seven_day.resets_at // empty')
 
-[ -n "$session_usage" ] && [ -n "$weekly_usage" ] || exit 0
+# Colonnes session vides si le plan n'a pas de limite 5h (Ultra).
+[ -n "$weekly_usage" ] || exit 0
 
 # Colonnes vides si le plan n'a pas de plafond Fable.
 fable_usage=$(echo "$body" | jq -r "${FABLE_LIMIT_FILTER}.percent // empty")

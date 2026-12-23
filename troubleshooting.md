@@ -4,16 +4,14 @@ Pour l'installation et l'usage courant, voir [README.md](README.md). Pour
 le detail de l'implementation (composants, diagramme du flux de donnees),
 voir [README.infra.md](README.infra.md).
 
-## Verifier que les timers tournent
+## Verifier que le timer tourne
 
 ```bash
-systemctl --user list-timers claude-usage-log.timer claude-peak-status.timer
+systemctl --user list-timers claude-usage-log.timer
 journalctl --user -u claude-usage-log.service -n 20
-journalctl --user -u claude-peak-status.service -n 20
 ```
 
-`claude-usage-log.timer` doit se declencher toutes les 10 min,
-`claude-peak-status.timer` une fois par jour a 06:00. Si un timer
+`claude-usage-log.timer` doit se declencher toutes les 10 min. S'il
 n'apparait pas ou est `inactive`, relance `./install.sh` (idempotent,
 sans danger).
 
@@ -27,13 +25,13 @@ l'age de la mesure en orange (vue standard seulement) :
   probleme du logger - token OAuth expire, pas de reseau, timer arrete.
   Verifie les logs ci-dessus.
 - **Ecart de plusieurs heures** : le plus souvent la machine etait
-  eteinte ou en veille sur cette periode (les timers `systemd --user` ne
-  tournent pas dans ce cas) - pas la peine d'accuser le logger, ca
+  eteinte ou en veille sur cette periode (un timer `systemd --user` ne
+  tourne pas dans ce cas) - pas la peine d'accuser le logger, ca
   devrait se resorber tout seul au prochain tick.
 
-## Les timers ne se declenchent jamais / desactives au demarrage
+## Le timer ne se declenche jamais / desactive au demarrage
 
-Les timers sont des services **user** systemd : ils ne tournent que
+Le timer est un service **user** systemd : il ne tourne que
 pendant une session utilisateur active, sauf si le lingering est active :
 
 ```bash
@@ -76,11 +74,11 @@ apres avoir verifie son contenu, puis relance l'installation.
 
 ## Repartir d'un historique propre
 
-Sans desinstaller : les loggers recreent les fichiers automatiquement,
+Sans desinstaller : le logger recree le fichier automatiquement,
 donc un simple
 
 ```bash
-rm -f ~/.config/monitoring-claude/usage.csv ~/.config/monitoring-claude/peak-status.csv
+rm -f ~/.config/monitoring-claude/usage.csv
 ```
 
 suffit. En desinstallant, `./uninstall.sh --purge` fait la meme chose

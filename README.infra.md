@@ -21,41 +21,44 @@ modele. Ces appels sont regroupes dans `bin/lib-anthropic.sh`, source par
 les scripts qui en ont besoin ; le token est transmis a `curl` par son
 entree standard, jamais en argument (il n'apparait donc pas dans `ps`).
 
-### Heures de pointe / creuses
+### Regles des quotas par plan
 
-Anthropic ralentit la vitesse de traitement pendant les heures de forte
-demande (heures de pointe). [promoclock.co](https://promoclock.co/fr)
-suit ce planning et l'expose via une API publique, sans authentification :
+Sources consultees le 2026-12-23.
 
-```
-GET https://promoclock.co/api/status
-```
+| Plan (`rate_limit_tier`) | Limite 5h | Limite hebdo | Fable |
+|---|---|---|---|
+| Pro (`default_claude_ai`) | oui | oui | hors quota, en credits d'usage |
+| Max (`default_claude_max_5x`) | oui | oui | plafond propre : 50% de la limite hebdo |
+| Ultra (`default_claude_max_20x`) | non (compte verifie ; limite temporaire sinon) | oui | plafond propre : 50% de la limite hebdo |
+
+- Claude Code sur Pro et Max n'a pas d'heures de pointe qui consomment le
+  quota plus vite ([annonce du 6 mai 2026](https://www.anthropic.com/news/higher-limits-spacex)).
+  Cet outil n'en tient donc aucun compte.
+- La fenetre 5h demarre au premier message et se termine au reset renvoye
+  par l'API.
+
+References : [plan Ultra](https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan),
+[plan Max](https://support.claude.com/en/articles/11049741-what-is-the-max-plan),
+[Fable selon le plan](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan).
 
 ### Encapsulation
 
-Ces deux appels sont encapsules dans des scripts dedies plutot
-qu'appeles en vrac :
-
 - `bin/log-ccusage.sh` : appelle l'API quota, ajoute une ligne a
   `usage.csv`, tourne toutes les 10 min via un timer systemd.
-- `bin/log-peak-status.sh` : appelle l'API promoclock (le seul appelant
-  de cette API dans tout le projet), ajoute une ligne a `peak-status.csv`,
-  tourne 1x/jour via un autre timer systemd - c'est volontairement la
-  seule requete quotidienne vers ce service benevole tiers.
-- `bin/claude_wait.sh` : appelle l'API quota Anthropic **en direct** a la
-  demande, mais **pas** l'API promoclock - le statut heures de pointe est
-  recalcule localement (planning fixe, voir plus bas) et la vitesse
-  affichee ("normal"/"reduced") vient du dernier snapshot dans
-  `peak-status.csv`.
+- `bin/claude_wait.sh` : appelle l'API quota **en direct** a la demande.
 
 ## Visualisation
 
 `www/index.html` est un dashboard statique (canvas + JS, sans librairie
 externe) qui affiche l'historique collecte : 2 graphes (quota 5h sur 24h,
-quota 7j sur 3 semaines), chacun avec une zone standard/alerte et, pour
-le quota 5h, le hachurage des heures de pointe.
+quota 7j sur 3 semaines), chacun avec une zone standard/alerte.
 
-### Zone standard, zone alerte et zone de pointe
+Sur un plan sans limite 5h, l'API ne renvoie pas d'usage de session : les
+colonnes `session_*` du CSV restent vides, la carte et le graphe 5h sont
+masques (dashboard et widget) et `claude_wait.sh` ne bloque que sur les
+quotas hebdomadaires.
+
+### Zone standard et zone alerte
 
 **Zone de pacing (session/semaine)** : seuil lineaire de 30% en debut de
 periode a 90% en fin de periode (proportionnel au temps ecoule). Au-dessus
@@ -78,13 +81,13 @@ relatifs au quota du plan en cours - un 60% en Pro et un 60% en Max 5x ne
 representent pas la meme consommation absolue. Chaque ligne de `usage.csv`
 embarque donc le palier (`rate_limit_tier`) en vigueur au moment de la
 mesure, et le dashboard **coupe la courbe** a chaque changement de palier,
-avec un trait vertical et le libelle du changement (`Pro -> Max 5x`) :
+avec un trait vertical et le libelle du changement (`Pro -> Max`) :
 sans ca, la chute des % au moment du changement se lirait comme un reset.
 Le palier courant est aussi affiche dans les cartes du haut et par
 `claude_wait.sh`. Les lignes anterieures a l'ajout de cette colonne ont un
 palier vide (`inconnu`) et ne declenchent aucun marqueur.
 
-**Plafond Fable** : sur Max (et les sieges Premium), les modeles Fable ont
+**Plafond Fable** : sur Max, Ultra (et les sieges Premium), les modeles Fable ont
 leur propre plafond hebdomadaire a l'interieur du quota 7j (50% de la
 limite hebdo). L'API le renvoie dans `limits[]` comme une entree
 `weekly_scoped` dont `scope.model.display_name` vaut `Fable` - il n'existe
@@ -95,12 +98,6 @@ alerte selon la meme ligne de pacing que la semaine (appliquee a son
 propre %). Dans `claude_wait.sh`, il ne bloque que les taches lancees avec
 `--fable` : une tache sur Opus/Sonnet ne consomme pas ce plafond. Colonnes
 vides quand non mesure ou absent du plan.
-
-**Zone de pointe** : jours ouvrables 13h-19h UTC (15h-21h a Paris en
-ete), jamais le week-end - hachuree sur le graphe quota 5h. Planning
-donne en clair par l'API promoclock, mais code en dur cote client pour ce
-hachurage (et dans `claude_wait.sh`, voir "Limites connues" plus bas pour
-la nuance).
 
 ### Widget KDE Plasma
 
@@ -136,8 +133,7 @@ que le canvas du navigateur, les graphes sont dessines par le meme code.
 
 ## Generation de la page statique
 
-A chaque execution reussie de `log-ccusage.sh` (~10 min) ou
-`log-peak-status.sh` (1x/jour), le script appelle
+A chaque execution reussie de `log-ccusage.sh` (~10 min), le script appelle
 `bin/generate-page.py`, qui lit `usage.csv`, lit le gabarit
 `www/template.html`, et y embarque directement `www/quota-core.js` et le
 contenu du CSV (comme une chaine JS), puis ecrit `www/index.html`. Le fichier
@@ -155,12 +151,9 @@ a l'ecran".
 ## Script de verification (claude_wait.sh)
 
 `bin/claude_wait.sh` interroge l'API quota Anthropic en direct (session
-5h + semaine 7j), et calcule le statut heures de pointe **localement**
-(voir "Limites connues" plus bas) plutot que d'appeler promoclock.co - il
-lit juste la vitesse ("normal"/"reduced") dans le dernier snapshot de
-`peak-status.csv`, en pur affichage. Il donne une recommandation texte
-prete a l'emploi. C'est ce script que le skill `quota-zone-gate` appelle
-une fois active ; il peut aussi etre lance a la main :
+5h, semaine 7j, plafond Fable) et donne une recommandation texte prete a
+l'emploi. C'est ce script que le skill `quota-zone-gate` appelle une fois
+active ; il peut aussi etre lance a la main :
 
 ```bash
 ./bin/claude_wait.sh            # tache sur Opus/Sonnet : le plafond Fable ne bloque pas
@@ -171,9 +164,8 @@ une fois active ; il peut aussi etre lance a la main :
 Session (5h)  : 82% - zone ALERTE - retour en zone standard dans 47min (vers 11:32) - reprise a 11:35 (+2min)
 Semaine (7j)  : 60% - zone ALERTE - retour en zone standard dans 36h56 (vers 01/08 22:00) - reprise a 01/08 22:11 (+10min)
 Fable (7j)    : 20% - deja en zone STANDARD.
-Heures creuses : NON (heures de pointe en cours) - retour en heures creuses dans 20min (vers 11:05).
 
-=> Tache non urgente : ATTENDRE 37h06 (jusqu'a 01/08 22:11) - session en zone alerte + semaine en zone alerte + heures de pointe.
+=> Tache non urgente : ATTENDRE 37h06 (jusqu'a 01/08 22:11) - session en zone alerte + semaine en zone alerte.
 => Reprise : 2026-08-01T22:11+02:00 - cron "11 22 1 8 *" - delai 133560 s
 ```
 
@@ -212,19 +204,19 @@ consomme lui-meme du quota. Les taches urgentes ne sont jamais bloquees.
 
 ```
 monitoring-claude/
-├── install.sh                  installe les 2 timers systemd, le skill, le lien claude_wait.sh et le widget Plasma
+├── install.sh                  installe les timers systemd, le skill, le lien claude_wait.sh et le widget Plasma
 ├── update.sh                   git pull --ff-only puis install.sh
 ├── uninstall.sh                desinstalle tout ca, demande (ou --purge) pour les donnees
 ├── LICENSE                     MIT
 ├── bin/
 │   ├── lib-anthropic.sh          fonctions communes d'appel aux API de compte Anthropic
 │   ├── log-ccusage.sh            logue usage 5h/7j/Fable + regenere la page (systemd, ~10 min)
-│   ├── log-peak-status.sh        logue le statut peak/off-peak + regenere la page (systemd, 1x/jour)
 │   ├── generate-page.py          regenere www/index.html a partir des CSV
-│   └── claude_wait.sh            verification combinee + recommandation
+│   ├── claude_offre.py           offres speciales : telechargement et saisie
+│   └── claude_wait.sh            verification des quotas + recommandation
 ├── systemd/
-│   ├── claude-usage-log.service.template   / .timer   (toutes les 10 min)
-│   └── claude-peak-status.service.template / .timer   (1x/jour, 06:00)
+│   ├── claude-usage-log.service.template / .timer     (toutes les 10 min)
+│   └── claude-offres.service.template / .timer        (1x/jour)
 ├── skills/
 │   └── quota-zone-gate/SKILL.md  skill Claude Code (symlinke par install.sh dans ~/.claude/skills/)
 ├── plasmoid/                     widget KDE Plasma 6 (copie par install.sh dans ~/.local/share/plasma/plasmoids/)
@@ -247,14 +239,12 @@ monitoring-claude/
 | `claude-usage-log.timer` | `~/.config/systemd/user/` (genere depuis `systemd/claude-usage-log.service.template` par `install.sh`) | Declenche `log-ccusage.sh` | Toutes les 10 min (`OnCalendar=*:0/10`) |
 | `bin/log-ccusage.sh` | dans ce depot | Lit le token OAuth de Claude Code, interroge les API usage + profile Anthropic, ajoute une ligne a `usage.csv`, appelle `generate-page.py`. Skip silencieusement si token absent/expire ou appel usage en echec (un echec sur le profile laisse juste le palier vide) | A chaque declenchement du timer ci-dessus |
 | `usage.csv` | `~/.config/monitoring-claude/` | Historique append-only des mesures 5h/7j/Fable + palier d'abonnement associe | Une nouvelle ligne a chaque execution reussie de `log-ccusage.sh` |
-| `claude-peak-status.timer` | `~/.config/systemd/user/` (depuis `systemd/claude-peak-status.service.template`) | Declenche `log-peak-status.sh` | 1x/jour a 06:00 (`OnCalendar=*-*-* 06:00:00`) |
-| `bin/log-peak-status.sh` | dans ce depot | Interroge promoclock.co, ajoute une ligne a `peak-status.csv`, appelle `generate-page.py` | A chaque declenchement du timer ci-dessus |
-| `peak-status.csv` | `~/.config/monitoring-claude/` | Historique du statut peak/off-peak | Une nouvelle ligne par jour |
-| `bin/generate-page.py` | dans ce depot | Lit `usage.csv` + `www/template.html`, embarque les donnees dans le HTML, ecrit `www/index.html` (`peak-status.csv` n'est pas encore utilise par le dashboard) | A chaque fois que `log-ccusage.sh` ou `log-peak-status.sh` reussit (+ appel manuel possible) |
+| `bin/generate-page.py` | dans ce depot | Lit `usage.csv` + `www/template.html`, embarque les donnees dans le HTML, ecrit `www/index.html` | A chaque fois que `log-ccusage.sh` reussit (+ appel manuel possible) |
 | `www/template.html` | dans ce depot | Gabarit HTML/CSS/JS du dashboard (source editee a la main) | Statique - ne change que quand on modifie l'affichage |
 | `www/index.html` | dans ce depot | Page generee, statique et autonome (donnees deja embarquees, aucun appel reseau au chargement) | Reecrite a chaque log reussi |
 | Navigateur (page ouverte par l'utilisateur) | poste local | Parse les donnees embarquees, dessine les graphes, se recharge lui-meme | Auto-reload toutes les 2 min |
-| `bin/claude_wait.sh` | dans ce depot, lien `~/.local/bin/claude_wait.sh` (par `install.sh`) | Interroge l'API quota Anthropic **en direct** ; pour les heures de pointe, calcule localement (planning fixe) et lit juste la vitesse dans `peak-status.csv` - n'appelle jamais promoclock.co | A la demande, aucun timer |
+| `claude-offres.timer` | `~/.config/systemd/user/` | Lance `claude_offre.py actualiser` | 1x/jour |
+| `bin/claude_wait.sh` | dans ce depot, lien `~/.local/bin/claude_wait.sh` (par `install.sh`) | Interroge l'API quota Anthropic **en direct**  | A la demande, aucun timer |
 | `plasmoid/` (widget "Quota Claude") | copie dans `~/.local/share/plasma/plasmoids/com.github.xavinsky.monitoringclaude/` (par `install.sh`, si Plasma est installe) | Mini-graphes et % des quotas dans la barre KDE, vue compacte du dashboard au clic | Relit `usage.csv` chaque minute |
 | `skills/quota-zone-gate/SKILL.md` | symlink dans `~/.claude/skills/` (par `install.sh`) | Appelle `claude_wait.sh` avant une tache non urgente/lourde et bloque/reprogramme si besoin | A chaque fois qu'un agent Claude Code envisage une tache non urgente/lourde |
 
@@ -271,7 +261,6 @@ flowchart TD
 
   subgraph API[" "]
     A1["Anthropic API<br/>/api/oauth/usage + /profile"]
-    P1["promoclock.co API<br/>/api/status"]
   end
 
   subgraph Collecte["Collecte en arriere-plan -> dashboard"]
@@ -279,17 +268,12 @@ flowchart TD
     T1["claude-usage-log.timer<br/>service systemd<br/>toutes les 10 min"] --> S1["log-ccusage.sh"]
     Cred["~/.claude/.credentials.json"] -.-> S1
     S1 --> CSV1["usage.csv<br/>stocke l'usage des quotas<br/>et leur date d'expiration"]
-
-    T2["claude-peak-status.timer<br/>service systemd<br/>1x/jour"] --> S2["log-peak-status.sh"]
-    S2 --> CSV2["peak-status.csv<br/>stocke la zone de pointe<br/>chez Anthropic"]
-
     subgraph GenBox[" "]
       direction TB
       TPL["template.html"] -.-> GEN["generate-page.py"]
     end
 
     S1 --> GEN
-    S2 --> GEN
     GEN --> OUT["index.html"]
     OUT --> Browser["Navigateur<br/>(reload 2 min)"]
     Browser -.-> OUT
@@ -301,14 +285,12 @@ flowchart TD
   end
 
   S1 -- requete --> A1
-  S2 -- requete --> P1
   CW -- requete quota --> A1
-  CW -.-> CSV2
 
-  class A1,P1 api
-  class T1,T2 systemd
-  class S1,S2,GEN,CW,TPL,Skill script
-  class CSV1,CSV2 data
+  class A1 api
+  class T1 systemd
+  class S1,GEN,CW,TPL,Skill script
+  class CSV1 data
   class OUT page
   class Cred cred
 ```
@@ -324,8 +306,8 @@ dans le depot prend donc effet immediatement, sans reinstaller.
 
 1. Verifie les prerequis (`curl`, `jq`, `python3` >= 3.7, `systemctl`).
 2. Cree `~/.config/monitoring-claude` si besoin.
-3. Genere les 2 unites systemd user depuis `systemd/` avec le chemin du
-   depot, puis active les timers (voir tableau des composants).
+3. Genere les unites systemd user depuis `systemd/` avec le chemin du
+   depot, puis active le timer (voir tableau des composants).
 4. Pose les liens symboliques : `~/.claude/skills/quota-zone-gate` vers
    `skills/quota-zone-gate/`, `~/.local/bin/claude_wait.sh` vers
    `bin/claude_wait.sh`. Si un fichier ou dossier reel porte deja l'un de
@@ -345,21 +327,32 @@ les donnees (`--purge` pour le faire sans demander ; conservees sans
 terminal interactif). Si le depot est deplace, relancer `install.sh`
 depuis son nouvel emplacement suffit a tout repointer.
 
-## Format des CSV
+## Format du CSV
 
 - `usage.csv` : `timestamp,session_usage,session_reset_at,weekly_usage,weekly_reset_at,rate_limit_tier,fable_usage,fable_reset_at`
-- `peak-status.csv` : `timestamp,status,is_peak,is_off_peak,is_weekend,session_limit_speed,next_change,minutes_until_change`
+Stocke dans `~/.config/monitoring-claude/` (hors de ce depot, pour
+survivre a un `git clean`/reinstall). `session_*` est vide sur un plan sans
+limite 5h, `fable_*` sur un plan sans plafond Fable.
 
-Stockes dans `~/.config/monitoring-claude/` (hors de ce depot, pour
-survivre a un `git clean`/reinstall).
+### Offres speciales
+
+Format : `type,debut,fin,libelle`, `type` valant `promo` ou `reset`, dates
+ISO (heure locale sans decalage explicite ; la liste publiee donne le
+decalage).
+
+| Fichier | Contenu |
+|---|---|
+| `offres.csv` (depot) | liste publiee, a completer a chaque nouvelle offre |
+| `offres-publiees.csv` | sa copie, telechargee depuis GitHub par `claude-offres.timer` (1x/jour) |
+| `offres.csv` (dossier de donnees) | saisies manuelles |
+| `offres-masquees.csv` | offres publiees retirees sur ce poste |
+| `offres-affichees.csv` | resultat, lu par `claude_wait.sh` et le widget |
 
 ## Debug / operations manuelles
 
 ```bash
 ./bin/log-ccusage.sh          # ajoute un point usage + regenere www/index.html
-./bin/log-peak-status.sh      # ajoute un point peak-status + regenere www/index.html
 tail -f ~/.config/monitoring-claude/usage.csv
-tail -f ~/.config/monitoring-claude/peak-status.csv
 ./bin/generate-page.py        # regenere la page sans ajouter de point
 ```
 
@@ -393,20 +386,10 @@ tail -f ~/.config/monitoring-claude/peak-status.csv
   (rare, seulement si Claude Code n'a pas tourne depuis longtemps),
   l'appel est simplement skip - inoffensif, le suivant reessaiera avec un
   token a jour.
-- Les timers sont des services **user** systemd (`systemctl --user`) :
-  ils ne tournent que pendant une session utilisateur active (ou pendant
+- Le timer est un service **user** systemd (`systemctl --user`) :
+  il ne tourne que pendant une session utilisateur active (ou pendant
   que la machine n'est ni eteinte ni en veille), sauf si le lingering est
   active (`loginctl enable-linger $USER`, necessite les droits admin). Un
   gros ecart entre deux points du CSV correspond le plus souvent a une
   mise en veille/extinction de la machine sur cette periode, pas a un bug
   du logger (voir l'indicateur "WARNING" devant "Last data" sur le dashboard).
-- Le planning des heures de pointe (jours ouvrables 13h-19h UTC) est code
-  en dur en **deux** endroits, comme regle fixe : `www/template.html`
-  (hachurage du graphe Quota 5h) et `bin/claude_wait.sh` (calcul local du
-  statut, voir plus haut - fait expres pour ne pas solliciter
-  promoclock.co a chaque verification). L'API promoclock elle-meme note
-  "No known end date for peak hours adjustment" - si Anthropic change ce
-  planning, il faudra mettre a jour la regle aux deux endroits. Seul
-  `log-peak-status.sh` interroge encore promoclock.co en direct (1x/jour,
-  pour l'historique du dashboard) et resterait donc a jour tout seul si le
-  planning change.
